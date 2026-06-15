@@ -238,6 +238,92 @@ sudo ./find_all_keys_macos <pid>
 python3 decrypt_db.py
 ```
 
+---
+
+## 完整工作流：微信消息 → Markdown → Obsidian
+
+解密数据库后，可以将聊天记录导出为 Obsidian 友好的 Markdown 格式，并包含语音转文字转录。
+
+### 1. 导出消息为 Markdown
+
+```bash
+python export_messages_md.py
+```
+
+脚本会：
+- 从解密后的 `message_*.db` 读取指定联系人的全部消息
+- 自动识别发送者（基于消息量启发式判断，Name2Id rowid 与 real_sender_id 可能不同）
+- 按日期分段、带时间戳、发送者标签，输出为 `.md` 文件
+- 语音消息自动匹配已有的转录文本
+- 图片、表情、文件等标注为 emoji 标记
+
+**配置说明**（修改脚本顶部常量）：
+
+```python
+MSG_DB = 'decrypted/message/message_0.db'  # 解密后的数据库路径
+CONTACT_DB = 'decrypted/contact/contact.db'
+TARGET_USERNAME = 'wxid_xxxxxxxx'  # 目标联系人的 wxid
+TARGET_DISPLAY = '联系人显示名'
+MY_USERNAME = 'wxid_yyyyyyyy'      # 自己的 wxid
+MY_DISPLAY = '我'
+```
+
+> **找 wxid**：可以先运行一次脚本，它会列出所有消息表及对应联系人；或在解密后的 contact.db 中查询。
+
+### 2. 语音转文字
+
+语音消息 (.silk 格式) 需要先转换为音频再转录：
+
+```bash
+# 1. 从 media 数据库提取语音文件
+# 2. 转换 silk → mp3/wav（使用 silk_v3_decoder 或 ffmpeg）
+# 3. 使用 Whisper 转录（推荐 medium 以上模型，tiny 模型错误率太高）
+whisper voice.mp3 --model medium --language zh --output_format txt
+```
+
+> **重要**：不要使用 `tiny` 模型处理中文语音——同音错别字极多，后期校准成本远超直接使用大模型。
+
+### 3. 校准语音转录
+
+Whisper 转录结果常见问题：繁体混杂、同音错别字、随机外语词汇。
+
+使用 **AI 辅助校准**（推荐）——将转录文本发给 Claude/ChatGPT，附上聊天上下文，逐条修正。也可以使用 `calibrate_voice.py` 脚本批量应用已知修正映射：
+
+```bash
+python calibrate_voice.py
+```
+
+脚本中包含了一个 `CORRECTIONS` 字典（原文→修正），可根据实际需求修改后重新运行。
+
+### 4. 导入 Obsidian
+
+导出的 `.md` 文件可直接放入 Obsidian vault：
+
+1. 将 `迪玛克聊天记录.md` 复制到 Obsidian vault 目录
+2. Obsidian 会自动识别 YAML frontmatter 和 Markdown 格式
+3. 按日期分段的标题（`## 2026-06-08`）支持大纲导航
+4. 使用 `[[双向链接]]` 语法可关联其他笔记
+
+### 工作流脚本
+
+| 脚本 | 功能 |
+|------|------|
+| `export_messages_md.py` | 解密数据库 → Markdown 聊天记录 |
+| `calibrate_voice.py` | 批量修正 Whisper 转录错别字 |
+
+### 常见问题
+
+**Q: 发送者标签反了？**  
+WeChat 4.0 中 `real_sender_id` 和 `Name2Id` 的 rowid 是两套不同的 ID 系统。脚本内置了自动检测逻辑（通过消息数判断），通常无需手动调整。如果仍然反了，交换 `MY_USERNAME` 和 `TARGET_USERNAME` 即可。
+
+**Q: 语音转录乱码？**  
+Whisper tiny 模型对中文的字符错误率 (CER) 非常高。建议使用 `medium` 或 `large-v3` 模型重新转录。
+
+**Q: 数据库文件可以删除吗？**  
+解密后的 `.db` 文件和 `all_keys.json` 包含完整聊天记录和密钥，**绝对不能上传到公开仓库**。`.gitignore` 已配置排除这些文件。
+
+---
+
 ## 免责声明
 
 本工具仅用于学习和研究目的，用于解密**自己的**微信数据。请遵守相关法律法规，不要用于未经授权的数据访问。
